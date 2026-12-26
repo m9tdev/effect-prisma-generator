@@ -8,7 +8,7 @@ on:
 permissions:
   contents: read
 
-# Repeated pushes to a PR queue redundant lint and test-matrix runs; cancel
+# Repeated pushes to a PR queue redundant lint and test runs; cancel
 # superseded runs on PRs but never on main.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -42,21 +42,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
-    # The generator emits different code for effect v3 vs v4. Run the full
-    # integration suite against both: root deps (incl. the test harness) stay
-    # fixed, while tests/ — the code under test — installs the matrix effect.
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: effect-v3
-            effect: "^3.19"
-            vitest: "^0.27"
-          - name: effect-v4
-            effect: "4.0.0-beta.93"
-            vitest: "4.0.0-beta.93"
-
-    name: test (${{ matrix.name }})
+    # The suite runs against real PostgreSQL: scripts/runTests.ts creates a
+    # throwaway database on this server and drops it afterwards.
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
 
     steps:
       - name: Checkout code
@@ -71,14 +70,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Install test fixtures (effect ${{ matrix.effect }})
-        # The test run must use a SINGLE vitest instance: tests/ provides
-        # `@effect/vitest` + `effect` (the matrix version), but the `vitest`
-        # binary and module come from the root package (pinned to a range both
-        # @effect/vitest legs accept). --legacy-peer-deps is intentional — it
-        # stops npm from auto-installing @effect/vitest's vitest peer into
-        # tests/, which would create a second, mismatched vitest instance.
-        run: cd tests && npm install --no-save --no-package-lock --legacy-peer-deps effect@${{ matrix.effect }} @effect/vitest@${{ matrix.vitest }}
-
       - name: Run tests
+        env:
+          TEST_POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/postgres
         run: npm test

@@ -1,0 +1,25 @@
+// use prisma-8
+
+capabilities {
+  +postgres18
+  +postgresDriver
+}
+
+model User {
+  id    Int                                 @id @default(autoincrement())
+  email String                              @unique
+  name  String(storage: varchar, length: 20)
+  age   Int(storage: int2)?
+  score Int                                 @default(0)
+  views BigInt(as: number)                  @default(0)
+  posts Post[]
+
+  @@check(expression: sql`score >= 0`, name: "user_score_not_negative")
+}
+
+model Post {
+  id       Int    @id @default(autoincrement())
+  title    String
+  authorId Int
+  author   User   @relation(fields: [authorId], references: [id])
+}

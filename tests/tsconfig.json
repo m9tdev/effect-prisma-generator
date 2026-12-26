@@ -1,11 +1,12 @@
 {
   "extends": "../tsconfig.json",
-  "include": ["**/*"],
-  "exclude": ["effect/**"],
   "compilerOptions": {
-    "module": "ES2022",
-    "moduleResolution": "bundler",
-    "rootDir": ".",
-    "types": ["node", "vitest/globals"]
-  }
+    "rootDir": "..",
+    "noEmit": true,
+    "declaration": false,
+    "resolveJsonModule": true,
+    "types": ["node"]
+  },
+  "include": ["**/*.ts", "../src/**/*.ts", "../scripts/**/*.ts"],
+  "exclude": ["prisma/generated/**"]
 }

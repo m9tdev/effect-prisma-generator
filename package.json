@@ -1,17 +1,23 @@
 {
   "name": "effect-prisma-generator",
   "version": "0.11.0",
-  "description": "Prisma generator for Effect",
+  "description": "Effect services for Prisma ORM 8: queries, transactions and typed errors",
+  "type": "module",
   "main": "dist/index.js",
-  "bin": {
-    "effect-prisma-generator": "dist/index.js"
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
   },
   "files": [
     "dist",
     "README.md"
   ],
   "scripts": {
-    "build": "tsc && chmod +x dist/index.js",
+    "build": "tsc",
     "test": "tsx scripts/runTests.ts",
     "format": "oxfmt && oxlint --fix",
     "format:check": "oxfmt --check",
@@ -24,28 +30,33 @@
   },
   "keywords": [
     "prisma",
-    "generator",
-    "effect"
+    "effect",
+    "postgresql"
   ],
   "author": "m9tdev",
   "license": "MIT",
-  "dependencies": {
-    "@prisma/generator-helper": "^7.8.0"
-  },
   "peerDependencies": {
-    "@prisma/client": "^7.0.0",
-    "effect": "^3.0.0 || >=4.0.0-beta",
-    "prisma": "^7.0.0"
+    "@prisma/orm-postgres": "^8.0.1",
+    "effect": "^4.0.0"
   },
   "devDependencies": {
-    "@effect/platform-node": "4.1.0",
-    "@types/node": "^24.10.1",
-    "effect": "4.1.0",
-    "oxfmt": "^0.75.0",
-    "oxlint": "^1.87.0",
-    "prisma": "^7.8.0",
+    "@effect/platform-node": "4.2.1",
+    "@effect/vitest": "4.2.1",
+    "@prisma/orm-family-sql": "8.0.1",
+    "@prisma/orm-framework": "8.0.1",
+    "@prisma/orm-postgres": "8.0.1",
+    "@prisma/orm-target-postgres": "8.0.1",
+    "@prisma/orm-toolchain": "8.0.1",
+    "@types/node": "^24.19.4",
+    "@types/pg": "^8.23.1",
+    "effect": "4.2.1",
+    "oxfmt": "^0.83.0",
+    "oxlint": "^1.98.0",
+    "pg": "^8.23.1",
+    "prisma": "8.0.1",
+    "temporal-polyfill": "^1.0.9",
     "tsx": "^4.20.6",
     "typescript": "^7.0.2",
-    "vitest": "^3.2.0"
+    "vitest": "^5.1.2"
   }
 }
