@@ -1,100 +1,104 @@
+// Runs the test suite against a throwaway PostgreSQL database:
+//
+//   TEST_POSTGRES_URL=postgresql://postgres:postgres@localhost:5432/postgres npm test
+//
+// TEST_POSTGRES_URL names a server and a user that may create databases. The
+// script builds the package, emits the test contract, creates a database with
+// a unique name, creates its tables with `prisma db init`, type-checks the
+// tests, runs vitest, and drops the database again (pass --keep-db to keep it).
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
-import { Console, Effect, FileSystem } from "effect";
+import { Console, Effect } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import pg from "pg";
 
-const run = (cwd: string, cmd: string, ...args: string[]) =>
+const run = (
+  cwd: string,
+  cmd: string,
+  args: ReadonlyArray<string>,
+  env: Record<string, string> = {},
+) =>
   Effect.gen(function* () {
     yield* Console.log(cmd, ...args);
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const exitCode = yield* spawner.exitCode(
       ChildProcess.make(cmd, args, {
         cwd,
+        env,
+        extendEnv: true,
         stdout: "inherit",
         stderr: "inherit",
       }),
     );
     if (exitCode !== 0) {
       return yield* Effect.fail(
-        new Error(`Command failed with exit code ${exitCode}`),
+        new Error(`${cmd} ${args.join(" ")} failed with exit code ${exitCode}`),
       );
     }
-    return exitCode;
   });
 
-const program = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem;
-  const clean = process.argv.includes("--clean");
+// Runs one statement on the server's maintenance connection.
+const admin = (serverUrl: string, sql: string) =>
+  Effect.acquireUseRelease(
+    Effect.tryPromise(async () => {
+      const client = new pg.Client({ connectionString: serverUrl });
+      await client.connect();
+      return client;
+    }),
+    (client) => Effect.tryPromise(() => client.query(sql)),
+    (client) => Effect.promise(() => client.end()),
+  );
 
-  const distExists = yield* fs.exists("dist/");
-  if (clean || !distExists) {
-    yield* run(".", "npm", "run", "build");
-  }
-  // tests/ is an isolated package with its own effect version (see
-  // tests/package.json), so it isn't covered by the root install. Install it on
-  // first run so `npm test` works after a plain clone. CI pre-installs the
-  // matrix effect version, which leaves tests/node_modules present, so this is
-  // skipped there and the chosen version is preserved.
-  const testDepsExist = yield* fs.exists("tests/node_modules");
-  if (!testDepsExist) {
-    yield* run(
-      "./tests",
-      "npm",
-      "install",
-      "--legacy-peer-deps",
-      "--no-package-lock",
-    );
-  }
-  if (clean) {
-    yield* run(".", "tsc", "--noEmit");
-  }
-  const dbExists = yield* fs.exists("tests/prisma/dev.db");
-  if (clean || !dbExists) {
-    yield* run("./tests", "prisma", "db", "push");
-  }
-  yield* run("./tests", "prisma", "generate", "--sql");
-  yield* run("./tests/no-typedsql", "prisma", "generate");
-  // tsc has no flag to override `// @ts-nocheck`, so the suppressed default
-  // output would go unchecked. Type-check a copy with the directive stripped,
-  // placed next to the original so its relative imports still resolve; the
-  // tests tsconfig picks it up via its `**/*` include.
-  const generated = yield* fs.readFileString(
-    "tests/prisma/generated/effect.ts",
-  );
-  const stripped = generated.replace("// @ts-nocheck\n", "");
-  // If the directive text ever drifts from what we strip, the copy would stay
-  // suppressed and this safety net would silently stop checking anything.
-  if (stripped === generated) {
-    return yield* Effect.fail(
-      new Error("expected a // @ts-nocheck directive to strip from effect.ts"),
-    );
-  }
-  yield* fs.writeFileString(
-    "tests/prisma/generated/effect.checked.ts",
-    stripped,
-  );
-  // The type-level contract (tests/typelevel.test.ts) and this stripped copy
-  // are only enforced because the tests tsconfig type-checks the whole
-  // directory. If its include is ever narrowed, tsc would silently stop
-  // checking them while vitest stayed green, so guard the include here.
-  const testsTsconfig = yield* fs.readFileString("tests/tsconfig.json");
-  if (!JSON.parse(testsTsconfig).include?.includes("**/*")) {
+const program = Effect.gen(function* () {
+  const serverUrl = process.env["TEST_POSTGRES_URL"];
+  if (serverUrl === undefined || serverUrl === "") {
     return yield* Effect.fail(
       new Error(
-        'tests/tsconfig.json must include "**/*" so typelevel.test.ts and ' +
-          "effect.checked.ts are type-checked by the tsc --noEmit step.",
+        "Set TEST_POSTGRES_URL to a PostgreSQL server where the user may create databases, " +
+          "for example postgresql://postgres:postgres@localhost:5432/postgres",
       ),
     );
   }
-  yield* run("./tests", "tsc", "--noEmit");
-  yield* run("./tests", "vitest", "run");
-}).pipe(
-  Effect.ensuring(
-    process.argv.includes("--keep-db")
-      ? Effect.void
-      : Effect.ignore(run("./tests", "rm", "-f", "prisma/dev.db")),
-  ),
-);
+  const keepDb = process.argv.includes("--keep-db");
+
+  yield* run(".", "npm", ["run", "build"]);
+  yield* run("./tests", "prisma", ["contract", "emit"]);
+
+  const name = `effect_prisma_test_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const url = new URL(serverUrl);
+  url.pathname = `/${name}`;
+  const databaseUrl = url.toString();
+
+  yield* Effect.acquireUseRelease(
+    admin(serverUrl, `CREATE DATABASE "${name}"`).pipe(
+      Effect.tap(() => Console.log(`created database ${name}`)),
+    ),
+    () =>
+      Effect.gen(function* () {
+        yield* run("./tests", "prisma", [
+          "db",
+          "init",
+          "--db",
+          databaseUrl,
+          "--no-advance-ref",
+        ]);
+        yield* run("./tests", "tsc", ["-p", "."]);
+        yield* run("./tests", "vitest", ["run"], {
+          TEST_DATABASE_URL: databaseUrl,
+        });
+      }),
+    () =>
+      keepDb
+        ? Console.log(`kept database ${name}`)
+        : admin(
+            serverUrl,
+            `DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`,
+          ).pipe(
+            Effect.tap(() => Console.log(`dropped database ${name}`)),
+            Effect.orDie,
+          ),
+  );
+});
 
 NodeRuntime.runMain(
-  Effect.scoped(program.pipe(Effect.provide(NodeServices.layer))),
+  Effect.scoped(program).pipe(Effect.provide(NodeServices.layer)),
 );

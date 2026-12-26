@@ -1,6 +1,5 @@
 dist/
 **/node_modules/
 **/generated/
-**/dev.db
 .DS_Store
 *.tsbuildinfo
