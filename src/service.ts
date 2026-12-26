@@ -114,8 +114,13 @@ const run = <C, A>(
   Effect.tryPromise({
     try: () => f(client),
     catch: (error) => {
-      if (current && current.failed === undefined && isQueryError(error)) {
-        current.failed = error;
+      if (current && isQueryError(error)) {
+        // A later statement of a transaction that PostgreSQL aborted fails
+        // with 25P02; report the error that aborted it instead.
+        if (current.failed !== undefined && error.sqlState === "25P02") {
+          return current.failed;
+        }
+        current.failed ??= error;
       }
       return error;
     },

@@ -665,6 +665,36 @@ layer(TestLayer, { excludeTestServices: true })("PrismaService", (it) => {
     );
 
     it.effect(
+      "fails a later query of the aborted transaction with the caught error",
+      () =>
+        Effect.gen(function* () {
+          const prisma = yield* PrismaService;
+          const taken = uniqueEmail("taken-later");
+          yield* createUser(taken);
+
+          // The second create reaches an aborted transaction (25P02); it
+          // fails with the error that aborted it.
+          const error = yield* Effect.flip(
+            prisma.transaction(
+              Effect.gen(function* () {
+                yield* createUser(taken).pipe(
+                  Effect.catchTag(
+                    "PrismaUniqueConstraintError",
+                    () => Effect.void,
+                  ),
+                );
+                yield* createUser(uniqueEmail("after"));
+                return "ok";
+              }),
+            ),
+          );
+
+          expect(error).toBeInstanceOf(PrismaUniqueConstraintError);
+          expect(error.sqlState).toBe("23505");
+        }),
+    );
+
+    it.effect(
       "commits after a caught error that rolled back only a nested write's savepoint",
       () =>
         Effect.gen(function* () {
