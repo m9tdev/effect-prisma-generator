@@ -155,7 +155,8 @@ const program = Effect.gen(function* () {
 ```
 
 - The effect's own error comes back unchanged. A failed commit, a timeout or a lost connection fail with a Prisma error (below).
-- **Nested transactions** join the outer one: a `transaction` inside another reuses its transaction (and ignores its own options), and a failure anywhere rolls back all of it.
+- **A database error ends the transaction**, even when the effect catches it: PostgreSQL aborts the whole transaction at the error and would turn its COMMIT into a ROLLBACK. Such a transaction fails with that error instead of reporting success. A failed write with nested relations is the exception: it rolls back only its own savepoint, and the transaction goes on.
+- **Nested transactions** join the outer one: a `transaction` inside another reuses its transaction (and ignores its own options), with no savepoint of its own. A failure that leaves the outer effect rolls back all of it. When the outer effect catches a nested transaction's failure, the nested writes stay and commit with the outer transaction.
 - **Options**: `isolationLevel` (`"ReadUncommitted"`, `"ReadCommitted"`, `"RepeatableRead"`, `"Serializable"`) and `timeout` in milliseconds. Prisma 8 has no `maxWait`. Client-wide defaults go in `postgres({ transactionOptions })`.
 - Prisma 8 runs the statements of a transaction one at a time. The service queues the queries of one transaction, so `Effect.all(..., { concurrency })` inside a transaction is safe.
 - A service over another client service (another database, see below) runs its queries outside the transaction.
