@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.0.0](https://github.com/m9tdev/effect-prisma-generator/compare/v0.11.0...v1.0.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* Prisma ORM 8 (@prisma/orm-postgres ^8.0.1) and Effect 4 (effect ^4.0.0) only. The generator, its generator block options, the generated per-model service, $queryRawTyped, layerFromPrismaClient and Effect 3 support are removed. Prisma 7 projects stay on 0.11.x.
+
+### Features
+
+* default to effect v4 when the installed effect can't be detected ([#71](https://github.com/m9tdev/effect-prisma-generator/issues/71)) ([e9504a7](https://github.com/m9tdev/effect-prisma-generator/commit/e9504a74438469fa93224e18124d06abfca241dd))
+* rewrite for Prisma ORM 8 as an Effect runtime library ([#97](https://github.com/m9tdev/effect-prisma-generator/issues/97)) ([1157ced](https://github.com/m9tdev/effect-prisma-generator/commit/1157cedb562b49c1154b3019ff806eba42b27b3d))
+
 ## [0.11.0](https://github.com/m9tdev/effect-prisma-generator/compare/v0.10.0...v0.11.0) (2026-10-12)
 
 
