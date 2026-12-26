@@ -471,42 +471,53 @@ layer(TestLayer, { excludeTestServices: true })("PrismaService", (it) => {
       }),
     );
 
-    it.effect("rolls back on interruption and leaves no row lock behind", () =>
-      Effect.gen(function* () {
-        const prisma = yield* PrismaService;
-        const user = yield* createUser(uniqueEmail("interrupt"));
-        const written = yield* Deferred.make<true>();
+    it.effect(
+      "on interruption, rolls back and returns only once the row lock is released",
+      () =>
+        Effect.gen(function* () {
+          const prisma = yield* PrismaService;
+          const user = yield* createUser(uniqueEmail("interrupt"));
+          const written = yield* Deferred.make<true>();
 
-        const fiber = yield* Effect.forkChild(
-          prisma.transaction(
-            Effect.gen(function* () {
-              yield* prisma.query((db) =>
-                db.orm.public.User.where({ id: user.id }).updateFirst({
-                  score: 7,
-                }),
-              );
-              yield* Deferred.succeed(written, true);
-              return yield* Effect.never;
-            }),
-          ),
-        );
-        yield* Deferred.await(written);
-        yield* Fiber.interrupt(fiber);
-
-        // NOWAIT fails at once (as a defect) while another transaction still
-        // holds the row lock.
-        const locked = yield* prisma.transaction(
-          prisma.query((db) =>
-            db.query(
-              db.raw
-                .sql`SELECT score FROM "User" WHERE id = ${user.id} FOR UPDATE NOWAIT`
-                .returnsRow({ score: "pg/int4@1" })
-                .build(),
+          const fiber = yield* Effect.forkChild(
+            prisma.transaction(
+              Effect.gen(function* () {
+                yield* prisma.query((db) =>
+                  db.orm.public.User.where({ id: user.id }).updateFirst({
+                    score: 7,
+                  }),
+                );
+                yield* Deferred.succeed(written, true);
+                // Still running when the interrupt comes, so the rollback
+                // waits for it.
+                yield* prisma.query((db) =>
+                  db.query(
+                    db.raw.sql`SELECT pg_sleep(0.5)::text AS slept`
+                      .returnsRow({ slept: "pg/text@1" })
+                      .build(),
+                  ),
+                );
+              }),
             ),
-          ),
-        );
-        expect(locked).toEqual([{ score: 0 }]);
-      }),
+          );
+          yield* Deferred.await(written);
+          yield* Effect.sleep("50 millis");
+          yield* Fiber.interrupt(fiber);
+
+          // NOWAIT fails at once (as a defect) while another transaction still
+          // holds the row lock.
+          const locked = yield* prisma.transaction(
+            prisma.query((db) =>
+              db.query(
+                db.raw
+                  .sql`SELECT score FROM "User" WHERE id = ${user.id} FOR UPDATE NOWAIT`
+                  .returnsRow({ score: "pg/int4@1" })
+                  .build(),
+              ),
+            ),
+          );
+          expect(locked).toEqual([{ score: 0 }]);
+        }),
     );
 
     it.effect("passes the isolation level to the database", () =>
@@ -620,6 +631,74 @@ layer(TestLayer, { excludeTestServices: true })("PrismaService", (it) => {
         );
         expect(yield* findUser(email)).toBeNull();
       }),
+    );
+
+    it.effect(
+      "fails with a caught database error that aborted the transaction",
+      () =>
+        Effect.gen(function* () {
+          const prisma = yield* PrismaService;
+          const taken = uniqueEmail("taken");
+          const fresh = uniqueEmail("fresh");
+          yield* createUser(taken);
+
+          // PostgreSQL aborts the transaction at the unique violation, even
+          // though the effect catches it, and turns COMMIT into ROLLBACK.
+          const error = yield* Effect.flip(
+            prisma.transaction(
+              Effect.gen(function* () {
+                yield* createUser(fresh);
+                yield* createUser(taken).pipe(
+                  Effect.catchTag(
+                    "PrismaUniqueConstraintError",
+                    () => Effect.void,
+                  ),
+                );
+                return "ok";
+              }),
+            ),
+          );
+
+          expect(error).toBeInstanceOf(PrismaUniqueConstraintError);
+          expect(yield* findUser(fresh)).toBeNull();
+        }),
+    );
+
+    it.effect(
+      "commits after a caught error that rolled back only a nested write's savepoint",
+      () =>
+        Effect.gen(function* () {
+          const prisma = yield* PrismaService;
+          const taken = uniqueEmail("taken-nested");
+          const fresh = uniqueEmail("fresh-nested");
+          yield* createUser(taken);
+
+          const result = yield* prisma.transaction(
+            Effect.gen(function* () {
+              yield* createUser(fresh);
+              // A create with a nested relation runs in a savepoint, so its
+              // failure leaves the transaction usable.
+              yield* prisma
+                .query((db) =>
+                  db.orm.public.User.create({
+                    email: taken,
+                    name: "Dup",
+                    posts: (posts) => posts.create([{ title: "Lost" }]),
+                  }),
+                )
+                .pipe(
+                  Effect.catchTag(
+                    "PrismaUniqueConstraintError",
+                    () => Effect.void,
+                  ),
+                );
+              return "ok";
+            }),
+          );
+
+          expect(result).toBe("ok");
+          expect(yield* findUser(fresh)).not.toBeNull();
+        }),
     );
 
     it.effect("a nested transaction joins the outer one", () =>

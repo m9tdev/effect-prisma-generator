@@ -6,7 +6,7 @@ import type {
 } from "@prisma/orm-postgres/runtime";
 import { Context, Effect, Exit, Option, Semaphore } from "effect";
 
-import { type PrismaError, toPrismaError } from "./errors.js";
+import { isQueryError, type PrismaError, toPrismaError } from "./errors.js";
 
 /** A Prisma 8 PostgreSQL client, as `postgres({ contract, ... })` returns it. */
 // oxlint-disable-next-line typescript/no-explicit-any -- any contract, any collections
@@ -73,8 +73,16 @@ export interface PrismaServiceShape<Db extends AnyPrismaClient> {
    * unchanged; a failed commit, a timeout or a lost connection fail with a
    * {@link PrismaError}.
    *
+   * PostgreSQL aborts the whole transaction at a database error, even when
+   * the effect catches it and goes on; such a transaction then fails with
+   * that error instead of committing. A failed write with nested relations
+   * rolls back only its own savepoint, so catching it is safe.
+   *
    * A `transaction` inside another one joins the outer transaction (its
-   * options are ignored), so a failure anywhere rolls back all of it.
+   * options are ignored), with no savepoint of its own: a failure that leaves
+   * the outer effect rolls back all of it, and when the outer effect catches
+   * a nested transaction's failure, the nested writes stay and commit with
+   * the outer transaction.
    */
   readonly transaction: <A, E, R>(
     effect: Effect.Effect<A, E, R>,
@@ -85,6 +93,8 @@ export interface PrismaServiceShape<Db extends AnyPrismaClient> {
 interface CurrentTransaction {
   readonly client: unknown;
   readonly lock: Semaphore.Semaphore;
+  // The first database error a query of the transaction failed with.
+  failed?: unknown;
 }
 
 // Thrown out of the transaction callback to make Prisma roll back; the
@@ -99,10 +109,17 @@ const fromPrismaError = (error: unknown): Effect.Effect<never, PrismaError> => {
 const run = <C, A>(
   f: (client: C) => PromiseLike<A>,
   client: C,
+  current?: CurrentTransaction,
 ): Effect.Effect<A, PrismaError> =>
-  Effect.tryPromise({ try: () => f(client), catch: (error) => error }).pipe(
-    Effect.catch(fromPrismaError),
-  );
+  Effect.tryPromise({
+    try: () => f(client),
+    catch: (error) => {
+      if (current && current.failed === undefined && isQueryError(error)) {
+        current.failed = error;
+      }
+      return error;
+    },
+  }).pipe(Effect.catch(fromPrismaError));
 
 /**
  * Builds the {@link PrismaServiceShape} over the Prisma 8 client that the
@@ -141,7 +158,11 @@ export const makePrismaService = <I, Db extends AnyPrismaClient>(
       Effect.flatMap(Effect.serviceOption(Current), (current) =>
         Option.isSome(current)
           ? current.value.lock.withPermits(1)(
-              run(f, current.value.client as PrismaQueryClient<Db>),
+              run(
+                f,
+                current.value.client as PrismaQueryClient<Db>,
+                current.value,
+              ),
             )
           : run(f, db as PrismaQueryClient<Db>),
       );
@@ -160,6 +181,7 @@ export const makePrismaService = <I, Db extends AnyPrismaClient>(
           const abort = () => inner.abort();
           signal.addEventListener("abort", abort, { once: true });
           let exit: Exit.Exit<A, E> | undefined;
+          let aborted: unknown;
           const settled = db
             .transaction(async (tx) => {
               const current: CurrentTransaction = {
@@ -171,6 +193,21 @@ export const makePrismaService = <I, Db extends AnyPrismaClient>(
                 { signal: inner.signal },
               );
               if (Exit.isFailure(exit)) throw rollback;
+              // PostgreSQL aborts the whole transaction at a database error,
+              // even one the effect caught, and then turns COMMIT into a
+              // silent ROLLBACK. (A failed nested write only rolls back its
+              // own savepoint.) After such an error, check before committing.
+              if (current.failed !== undefined) {
+                await tx
+                  .execute(tx.raw.sql`SELECT 1`.affectedCount().build())
+                  .catch((error: unknown) => {
+                    if (!isQueryError(error) || error.sqlState !== "25P02") {
+                      throw error;
+                    }
+                    aborted = current.failed;
+                    throw rollback;
+                  });
+              }
               return exit.value;
             }, options)
             .then(
@@ -179,7 +216,7 @@ export const makePrismaService = <I, Db extends AnyPrismaClient>(
                 resume(
                   exit !== undefined && Exit.isFailure(exit)
                     ? exit
-                    : fromPrismaError(error),
+                    : fromPrismaError(aborted ?? error),
                 ),
             )
             .finally(() => {

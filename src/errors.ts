@@ -153,6 +153,10 @@ const isDriverError = (u: unknown): u is DriverError =>
   Object.hasOwn(u, "kind") &&
   (u["kind"] === "sql_query" || u["kind"] === "sql_connection");
 
+/** A database error a statement failed with (not a connection error). @internal */
+export const isQueryError = (u: unknown): u is DriverError =>
+  isDriverError(u) && u.kind === "sql_query";
+
 const codeOf = (u: unknown): string | undefined =>
   isObject(u) && typeof u["code"] === "string" ? u["code"] : undefined;
 
