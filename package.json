@@ -1,6 +1,6 @@
 {
   "name": "effect-prisma-generator",
-  "version": "0.11.0",
+  "version": "1.0.0",
   "description": "Effect services for Prisma ORM 8: queries, transactions and typed errors",
   "type": "module",
   "main": "dist/index.js",
