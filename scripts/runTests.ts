@@ -48,6 +48,9 @@ const admin = (serverUrl: string, sql: string) =>
     (client) => Effect.promise(() => client.end()),
   );
 
+// The test run sends no CLI telemetry and skips the agent-skills notice.
+const prismaEnv = { PRISMA_DISABLE_TELEMETRY: "1", PRISMA_SKILLS_CHECK: "0" };
+
 const program = Effect.gen(function* () {
   const serverUrl = process.env["TEST_POSTGRES_URL"];
   if (serverUrl === undefined || serverUrl === "") {
@@ -61,7 +64,7 @@ const program = Effect.gen(function* () {
   const keepDb = process.argv.includes("--keep-db");
 
   yield* run(".", "npm", ["run", "build"]);
-  yield* run("./tests", "prisma", ["contract", "emit"]);
+  yield* run("./tests", "prisma", ["contract", "emit"], prismaEnv);
 
   const name = `effect_prisma_test_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   const url = new URL(serverUrl);
@@ -74,13 +77,12 @@ const program = Effect.gen(function* () {
     ),
     () =>
       Effect.gen(function* () {
-        yield* run("./tests", "prisma", [
-          "db",
-          "init",
-          "--db",
-          databaseUrl,
-          "--no-advance-ref",
-        ]);
+        yield* run(
+          "./tests",
+          "prisma",
+          ["db", "init", "--db", databaseUrl, "--no-advance-ref"],
+          prismaEnv,
+        );
         yield* run("./tests", "tsc", ["-p", "."]);
         yield* run("./tests", "vitest", ["run"], {
           TEST_DATABASE_URL: databaseUrl,

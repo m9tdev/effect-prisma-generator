@@ -20,6 +20,21 @@ jobs:
   release-please:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+
+    # The test step before publishing needs PostgreSQL (see ci.yml).
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
     steps:
       - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         id: release
@@ -52,6 +67,8 @@ jobs:
       # passed on, even if a red main slipped through.
       - name: Test
         if: ${{ steps.release.outputs.release_created }}
+        env:
+          TEST_POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/postgres
         run: npm test
 
       - name: Publish to npm
