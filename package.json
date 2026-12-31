@@ -41,7 +41,7 @@
   },
   "devDependencies": {
     "@effect/platform-node": "4.2.1",
-    "@effect/vitest": "4.2.1",
+    "@effect/vitest": "4.2.2",
     "@prisma/orm-family-sql": "8.0.1",
     "@prisma/orm-framework": "8.0.1",
     "@prisma/orm-postgres": "8.0.1",
