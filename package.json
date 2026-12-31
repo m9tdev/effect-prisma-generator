@@ -49,7 +49,7 @@
     "@prisma/orm-toolchain": "8.0.1",
     "@types/node": "^24.19.4",
     "@types/pg": "^8.23.1",
-    "effect": "4.2.1",
+    "effect": "4.2.2",
     "oxfmt": "^0.83.0",
     "oxlint": "^1.98.0",
     "pg": "^8.23.1",
