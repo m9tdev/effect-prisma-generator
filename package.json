@@ -40,7 +40,7 @@
     "effect": "^4.0.0"
   },
   "devDependencies": {
-    "@effect/platform-node": "4.2.1",
+    "@effect/platform-node": "4.2.2",
     "@effect/vitest": "4.2.1",
     "@prisma/orm-family-sql": "8.0.1",
     "@prisma/orm-framework": "8.0.1",
